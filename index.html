@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Topaz Bingo - Telegram Mini App</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    :root { color-scheme: dark; }
+    html, body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #0b0f14;
+      color: #f3f4f6;
+      overflow-x: hidden;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    @keyframes pulse-gold {
+      0%, 100% { box-shadow: 0 0 12px rgba(245, 158, 11, 0.45), 0 0 24px rgba(234, 179, 8, 0.2); }
+      50% { box-shadow: 0 0 22px rgba(251, 191, 36, 0.85), 0 0 38px rgba(245, 158, 11, 0.45); }
+    }
+    .bingo-glow { animation: pulse-gold 1.8s infinite ease-in-out; }
+    @keyframes pop-in {
+      0% { transform: scale(0.75); opacity: 0.4; }
+      65% { transform: scale(1.08); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .pop-in { animation: pop-in 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+    .daub-active {
+      background: radial-gradient(circle at 30% 30%, #fde047 0%, #f59e0b 55%, #b45309 100%) !important;
+      color: #0b0f14 !important;
+      font-weight: 900 !important;
+      border-color: #fef08a !important;
+    }
+    @keyframes sync-flash-anim {
+      0% { transform: scale(0.86); background: #22c55e; color: #fff; }
+      50% { transform: scale(1.08); }
+      100% { transform: scale(1); }
+    }
+    .sync-flash { animation: sync-flash-anim 0.55s ease-out; }
+    .win-cell {
+      background: linear-gradient(135deg, #22c55e, #15803d) !important;
+      color: #ffffff !important;
+      border-color: #bbf7d0 !important;
+    }
+    @keyframes toast-pop {
+      0% { opacity: 0; transform: translate(-50%, 12px) scale(0.95); }
+      15%, 82% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+      100% { opacity: 0; transform: translate(-50%, -6px) scale(0.96); }
+    }
+    .toast-active { animation: toast-pop 2.1s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+    .pattern-dot-on { background: #f59e0b; box-shadow: 0 0 5px rgba(245, 158, 11, 0.8); }
+    #confetti-canvas { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 100; }
+  </style>
+</head>
+<body class="min-h-screen flex justify-center bg-[#070a0e]">
+  <canvas id="confetti-canvas"></canvas>
+
+  <div id="toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-[90] px-3.5 py-2 rounded-full text-xs font-bold shadow-2xl border whitespace-nowrap flex items-center gap-1.5 bg-[#141a23]/95 border-amber-400/60 text-amber-200">
+    <span id="toast-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+    <span id="toast-text">Notification</span>
+  </div>
+
+  <div class="w-full max-w-[430px] min-h-screen bg-[#0b0f14] flex flex-col relative border-x border-slate-800/80 shadow-2xl">
+    <header class="sticky top-0 z-30 bg-[#0b0f14]/95 backdrop-blur border-b border-slate-800 px-3 py-2 flex items-center justify-between gap-2">
+      <button id="header-wallet-btn" type="button" class="flex flex-col items-start text-left active:scale-95 transition">
+        <span class="text-[9px] uppercase tracking-wider text-slate-400 font-semibold">Topaz Wallet</span>
+        <span id="wallet-display" class="text-sm font-extrabold text-[#22c55e] tabular-nums leading-tight">1956.00 <span class="text-[10px] font-semibold text-emerald-500/80">ETB</span></span>
+      </button>
+
+      <div class="flex items-center gap-1.5 bg-[#141a23] border border-slate-700/80 rounded-lg px-2 py-1">
+        <span class="w-2 h-2 rounded-full bg-[#22c55e] animate-pulse"></span>
+        <span class="text-[11px] font-semibold text-[#22c55e]">Topaz Online</span>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <select id="stake-select" class="bg-[#141a23] border border-[#f59e0b]/50 text-[#f59e0b] text-xs font-extrabold rounded-lg px-2 py-1.5">
+          <option value="10">10 ETB</option>
+          <option value="20">20 ETB</option>
+          <option value="50">50 ETB</option>
+          <option value="100">100 ETB</option>
+        </select>
+        <button id="mute-btn" type="button" class="p-1.5 rounded-lg bg-[#141a23] border border-slate-700/80 text-slate-200 text-xs font-bold">🔊</button>
+      </div>
+    </header>
+
+    <nav class="px-3 pt-2 pb-1 flex items-center gap-2 bg-[#0b0f14]">
+      <button id="tab-lobby" type="button" class="flex-1 py-2 rounded-xl text-xs font-extrabold border bg-[#141a23] text-[#f59e0b] border-[#f59e0b]/60">Lobby (1–500)</button>
+      <button id="tab-game" type="button" class="flex-1 py-2 rounded-xl text-xs font-bold border bg-[#0f141c] text-slate-400 border-slate-800">Live Game (1–75)</button>
+    </nav>
+
+    <main id="lobby-view" class="flex-1 flex flex-col px-2.5 pt-1 pb-24 gap-2">
+      <section class="bg-[#141a23] border border-slate-800 rounded-xl p-2 flex items-center justify-between gap-1.5">
+        <button id="countdown-btn" type="button" class="flex items-center gap-1 bg-red-950/60 border border-[#ef4444]/50 rounded-lg px-2 py-1">
+          <span id="countdown-text" class="text-xs font-extrabold text-[#ef4444] tabular-nums">00:15</span>
+        </button>
+        <div class="text-center leading-tight">
+          <div class="text-[9px] text-slate-400 uppercase font-semibold">Taken</div>
+          <div id="lobby-cards-count" class="text-xs font-extrabold text-cyan-400 tabular-nums">0</div>
+        </div>
+        <div class="text-center leading-tight">
+          <div class="text-[9px] text-slate-400 uppercase font-semibold">Derash</div>
+          <div id="lobby-derash-text" class="text-xs font-extrabold text-[#eab308] tabular-nums">0 ETB</div>
+        </div>
+        <button id="lobby-pattern-btn" type="button" class="bg-gradient-to-r from-amber-600 to-yellow-600 text-[#0b0f14] rounded-lg px-2 py-1 text-[10px] font-black">
+          🎯 <span id="lobby-pattern-name">Row Line</span>
+        </button>
+      </section>
+
+      <div id="range-tabs" class="grid grid-cols-5 gap-1">
+        <button type="button" data-range="0" class="range-btn py-1.5 rounded-lg text-[10px] font-extrabold border bg-[#f59e0b] text-[#0b0f14]">1–100</button>
+        <button type="button" data-range="1" class="range-btn py-1.5 rounded-lg text-[10px] font-bold border bg-[#141a23] text-slate-400 border-slate-800">101–200</button>
+        <button type="button" data-range="2" class="range-btn py-1.5 rounded-lg text-[10px] font-bold border bg-[#141a23] text-slate-400 border-slate-800">201–300</button>
+        <button type="button" data-range="3" class="range-btn py-1.5 rounded-lg text-[10px] font-bold border bg-[#141a23] text-slate-400 border-slate-800">301–400</button>
+        <button type="button" data-range="4" class="range-btn py-1.5 rounded-lg text-[10px] font-bold border bg-[#141a23] text-slate-400 border-slate-800">401–500</button>
+      </div>
+
+      <section class="bg-[#141a23] border border-slate-800 rounded-xl p-1.5">
+        <div id="lobby-grid" class="grid grid-cols-10 gap-1"></div>
+      </section>
+
+      <section class="grid grid-cols-2 gap-2">
+        <div id="preview-slot-0" class="bg-[#141a23] border border-slate-800 rounded-xl p-2 flex flex-col gap-1"></div>
+        <div id="preview-slot-1" class="bg-[#141a23] border border-slate-800 rounded-xl p-2 flex flex-col gap-1"></div>
+      </section>
+
+      <button id="start-round-btn" type="button" class="w-full py-3 rounded-xl font-black text-sm bg-gradient-to-r from-[#22c55e] to-emerald-600 text-[#0b0f14]">
+        START TOPAZ ROUND
+      </button>
+
+      <div class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] bg-[#0b0f14]/95 border-t border-slate-800 px-3 py-2.5 flex items-center gap-2.5 z-20">
+        <button id="open-wallet-btn" type="button" class="flex-1 bg-slate-100 text-slate-900 rounded-xl py-2.5 font-extrabold text-xs">Deposit / Withdraw</button>
+        <button id="open-prize-btn" type="button" class="flex-1 bg-[#141a23] border border-[#f59e0b]/50 text-[#f59e0b] rounded-xl py-2.5 font-extrabold text-xs">🏆 Prize Info</button>
+      </div>
+    </main>
+
+    <main id="game-view" class="hidden flex-1 flex-col px-2.5 pt-1 pb-6 gap-2">
+      <div class="grid grid-cols-12 gap-2 items-start">
+        <section class="col-span-5 bg-[#141a23] border border-slate-800 rounded-xl p-1.5 flex flex-col gap-1">
+          <div class="grid grid-cols-5 gap-0.5 text-center text-[10px] font-black text-white">
+            <div class="bg-[#ef4444] rounded py-0.5">B</div>
+            <div class="bg-[#f59e0b] text-[#0b0f14] rounded py-0.5">I</div>
+            <div class="bg-[#22c55e] text-[#0b0f14] rounded py-0.5">N</div>
+            <div class="bg-blue-500 rounded py-0.5">G</div>
+            <div class="bg-purple-500 rounded py-0.5">O</div>
+          </div>
+          <div id="master-board" class="grid grid-cols-5 gap-0.5 text-[9px] font-bold"></div>
+        </section>
+
+        <section class="col-span-7 flex flex-col gap-2">
+          <div class="bg-[#141a23] border border-slate-800 rounded-xl p-2 flex flex-col gap-2">
+            <div class="flex items-center gap-2">
+              <div id="current-call-badge" class="w-14 h-12 rounded-xl bg-slate-800 border-2 border-slate-600 text-slate-400 font-black text-lg flex items-center justify-center shrink-0">--</div>
+              <div class="flex-1 min-w-0">
+                <div class="text-[9px] text-slate-400 uppercase font-semibold mb-1">Calls (<span id="calls-count">0</span>/75)</div>
+                <div id="recent-calls-strip" class="flex items-center gap-1 overflow-x-auto pb-0.5"></div>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button id="call-next-btn" type="button" class="py-1.5 rounded-lg bg-[#f59e0b] text-[#0b0f14] font-extrabold text-[11px]">Call Next</button>
+              <button id="auto-draw-btn" type="button" class="py-1.5 rounded-lg bg-[#22c55e]/20 border border-[#22c55e]/60 text-[#22c55e] font-extrabold text-[11px]">Auto-draw: ON</button>
+            </div>
+            <label class="flex items-center justify-between bg-[#0b0f14] border border-slate-800 rounded-lg px-2 py-1 text-[10px] text-slate-300">
+              <span>Auto-daub called #s</span>
+              <input id="auto-daub-checkbox" type="checkbox" class="accent-[#f59e0b]" />
+            </label>
+          </div>
+
+          <div class="bg-[#141a23] border border-[#f59e0b]/40 rounded-xl p-2 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[9px] uppercase text-slate-400 font-bold">Winning Pattern</span>
+              <button id="cycle-pattern-btn" type="button" class="text-[9px] font-extrabold text-[#f59e0b] bg-amber-950/60 border border-[#f59e0b]/40 rounded px-1.5 py-0.5">Switch ↻</button>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <div id="mini-pattern-grid" class="grid grid-cols-5 gap-[2px] w-14 h-14 p-1 bg-[#0b0f14] border border-slate-700 rounded-lg shrink-0"></div>
+              <div class="flex-1 min-w-0 leading-tight">
+                <div id="game-pattern-name" class="text-xs font-black text-[#eab308]">Row Line</div>
+                <div id="game-pattern-desc" class="text-[10px] text-slate-400 mt-0.5">Any horizontal row of 5</div>
+                <div id="pattern-progress-text" class="text-[10px] font-extrabold text-[#22c55e] mt-1">Best: 0/5</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="bg-[#141a23] border border-slate-800 rounded-xl px-2.5 py-1.5 flex items-center justify-between text-[11px]">
+            <span class="text-slate-400 font-semibold">Derash Pool</span>
+            <span id="game-derash-text" class="font-black text-[#eab308] tabular-nums">0.00 ETB</span>
+          </div>
+        </section>
+      </div>
+
+      <section id="active-cards-container" class="grid grid-cols-2 gap-2 mt-0.5"></section>
+
+      <div class="grid grid-cols-12 gap-2 mt-1">
+        <button id="leave-btn" type="button" class="col-span-4 py-3 rounded-xl bg-slate-800 text-slate-200 font-extrabold text-sm">LEAVE</button>
+        <button id="claim-bingo-btn" type="button" class="col-span-8 py-3 rounded-xl bg-gradient-to-r from-[#f59e0b] via-[#eab308] to-[#f59e0b] text-[#0b0f14] font-black text-base bingo-glow">BINGO! CLAIM</button>
+      </div>
+    </main>
+
+    <div id="wallet-modal" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+      <div class="bg-[#141a23] border border-slate-700 rounded-2xl w-full max-w-xs p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-base font-extrabold text-white">Topaz Wallet</h3>
+          <button type="button" data-close="wallet-modal" class="text-slate-400 text-xl">&times;</button>
+        </div>
+        <div class="bg-[#0b0f14] border border-slate-800 rounded-xl p-3 mb-3 flex justify-between">
+          <span class="text-xs text-slate-400">Balance</span>
+          <span id="modal-wallet-display" class="text-base font-extrabold text-[#22c55e]">1956.00 ETB</span>
+        </div>
+        <input id="wallet-amount" type="number" min="10" step="10" value="100" class="w-full bg-[#0b0f14] border border-slate-700 rounded-xl px-3 py-2 text-white font-bold mb-3" />
+        <div class="grid grid-cols-2 gap-2">
+          <button id="deposit-btn" type="button" class="py-2.5 rounded-xl bg-[#22c55e] text-[#0b0f14] font-extrabold text-xs">+ Deposit</button>
+          <button id="withdraw-btn" type="button" class="py-2.5 rounded-xl bg-[#ef4444] text-white font-extrabold text-xs">- Withdraw</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="prize-modal" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+      <div class="bg-[#141a23] border border-[#f59e0b]/40 rounded-2xl w-full max-w-xs p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-base font-extrabold text-[#f59e0b]">🏆 Topaz Prize</h3>
+          <button type="button" data-close="prize-modal" class="text-slate-400 text-xl">&times;</button>
+        </div>
+        <div class="space-y-2 text-xs">
+          <div class="flex justify-between bg-[#0b0f14] rounded-lg px-3 py-2"><span>Pattern</span><span id="prize-pattern-name" class="text-[#eab308] font-bold">Row Line</span></div>
+          <div class="flex justify-between bg-[#0b0f14] rounded-lg px-3 py-2"><span>Stake</span><span id="prize-stake-val" class="font-bold">10 ETB</span></div>
+          <div class="flex justify-between bg-[#0b0f14] rounded-lg px-3 py-2"><span>Cards</span><span id="prize-cards-val" class="text-cyan-400 font-bold">0</span></div>
+          <div class="flex justify-between bg-amber-950/40 border border-[#f59e0b]/50 rounded-lg px-3 py-2.5"><span>Derash</span><span id="prize-derash-val" class="text-[#eab308] font-black">0.00 ETB</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="win-modal" class="hidden fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
+      <div class="bg-[#141a23] border border-[#f59e0b] rounded-2xl w-full max-w-xs p-5 text-center">
+        <div class="text-5xl mb-2">🎉</div>
+        <h3 class="text-xl font-black text-[#eab308] mb-1">TOPAZ BINGO!</h3>
+        <p id="win-modal-text" class="text-sm text-slate-200 mb-4"></p>
+        <button id="play-next-btn" type="button" class="w-full py-3 rounded-xl bg-gradient-to-r from-[#22c55e] to-emerald-500 text-[#0b0f14] font-black text-sm">Play Next Round</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      const COLUMNS = [
+        { letter: 'B', min: 1, max: 15, badge: 'bg-[#ef4444] text-white border-red-300' },
+        { letter: 'I', min: 16, max: 30, badge: 'bg-[#f59e0b] text-[#0b0f14] border-yellow-200' },
+        { letter: 'N', min: 31, max: 45, badge: 'bg-[#22c55e] text-[#0b0f14] border-emerald-200' },
+        { letter: 'G', min: 46, max: 60, badge: 'bg-blue-500 text-white border-blue-300' },
+        { letter: 'O', min: 61, max: 75, badge: 'bg-purple-500 text-white border-purple-300' }
+      ];
+      const PATTERNS = [
+        { id: 'row', name: 'Row Line', desc: 'Any horizontal row of 5', preview: ['2-0','2-1','2-2','2-3','2-4'] },
+        { id: 'col', name: 'Column Line', desc: 'Any vertical column of 5', preview: ['0-2','1-2','2-2','3-2','4-2'] },
+        { id: 'diagonal', name: 'Diagonal', desc: 'Corner-to-corner line of 5', preview: ['0-0','1-1','2-2','3-3','4-4'] },
+        { id: 'corners', name: 'Four Corners', desc: 'All 4 corner squares', preview: ['0-0','0-4','4-0','4-4'] }
+      ];
+      const state = {
+        wallet: 1956.00, stake: 10, muted: false, view: 'lobby', activeRange: 0,
+        countdown: 15, countdownTimer: null, takenCards: new Set(), selectedCardIds: [],
+        cardsData: {}, daubedMap: {}, flashMap: {}, winCellsMap: {},
+        calledNumbers: [], calledSet: new Set(), autoDraw: true, autoDaub: false,
+        drawTimer: null, roundActive: false, patternIndex: 0
+      };
+      const $ = (id) => document.getElementById(id);
+      const formatETB = (n) => Number(n).toFixed(2);
+      const getCurrentPattern = () => PATTERNS[state.patternIndex];
+      const getTotalCards = () => state.takenCards.size + state.selectedCardIds.length;
+      const getDerash = () => getTotalCards() * state.stake * 0.8;
+      const getColumnForNumber = (n) => n <= 15 ? COLUMNS[0] : n <= 30 ? COLUMNS[1] : n <= 45 ? COLUMNS[2] : n <= 60 ? COLUMNS[3] : COLUMNS[4];
+
+      function seededRandom(seed) {
+        let a = seed >>> 0;
+        return () => {
+          a |= 0; a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+      function generateDeterministicCard(cardId) {
+        const rand = seededRandom(cardId * 9973 + 17);
+        const matrix = Array.from({ length: 5 }, () => Array(5).fill(null));
+        COLUMNS.forEach((col, cIdx) => {
+          const pool = [];
+          for (let n = col.min; n <= col.max; n++) pool.push(n);
+          for (let i = pool.length - 1; i > 0; i--) {
+            const j = Math.floor(rand() * (i + 1));
+            [pool[i], pool[j]] = [pool[j], pool[i]];
+          }
+          for (let rIdx = 0; rIdx < 5; rIdx++) matrix[rIdx][cIdx] = (rIdx === 2 && cIdx === 2) ? 'FREE' : pool[rIdx];
+        });
+        return matrix;
+      }
+      function seedTakenCards() {
+        state.takenCards.clear();
+        while (state.takenCards.size < 95) state.takenCards.add(Math.floor(Math.random() * 500) + 1);
+      }
+      let toastTimer = null;
+      function showToast(msg, ok = false) {
+        const el = $('toast'); $('toast-text').textContent = msg;
+        el.className = ok
+          ? 'fixed top-16 left-1/2 -translate-x-1/2 z-[90] px-3.5 py-2 rounded-full text-xs font-bold border bg-emerald-950/95 border-[#22c55e] text-emerald-200 toast-active'
+          : 'fixed top-16 left-1/2 -translate-x-1/2 z-[90] px-3.5 py-2 rounded-full text-xs font-bold border bg-[#141a23]/95 border-[#f59e0b]/70 text-amber-200 toast-active';
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.add('hidden'), 2150);
+      }
+      function updateStats() {
+        $('wallet-display').innerHTML = `${formatETB(state.wallet)} <span class="text-[10px] font-semibold text-emerald-500/80">ETB</span>`;
+        $('modal-wallet-display').textContent = `${formatETB(state.wallet)} ETB`;
+        const total = getTotalCards(), derash = getDerash(), pat = getCurrentPattern();
+        $('lobby-cards-count').textContent = total;
+        $('lobby-derash-text').textContent = `${Math.round(derash)} ETB`;
+        $('game-derash-text').textContent = `${formatETB(derash)} ETB`;
+        $('lobby-pattern-name').textContent = pat.name;
+        $('prize-pattern-name').textContent = pat.name;
+        $('prize-stake-val').textContent = `${state.stake} ETB`;
+        $('prize-cards-val').textContent = total;
+        $('prize-derash-val').textContent = `${formatETB(derash)} ETB`;
+      }
+      function renderLobbyGrid() {
+        const grid = $('lobby-grid'); grid.innerHTML = '';
+        const start = state.activeRange * 100 + 1, end = start + 99;
+        document.querySelectorAll('.range-btn').forEach((btn) => {
+          const active = Number(btn.dataset.range) === state.activeRange;
+          btn.className = 'range-btn py-1.5 rounded-lg text-[10px] border ' + (active ? 'bg-[#f59e0b] text-[#0b0f14] font-extrabold' : 'bg-[#141a23] text-slate-400 border-slate-800');
+        });
+        for (let i = start; i <= end; i++) {
+          const btn = document.createElement('button');
+          btn.type = 'button'; btn.dataset.cardId = String(i); btn.textContent = String(i);
+          if (state.takenCards.has(i)) {
+            btn.disabled = true;
+            btn.className = 'h-7 rounded-md text-[10px] font-bold border bg-[#ef4444]/25 text-red-300/80 border-[#ef4444]/40';
+          } else if (state.selectedCardIds.includes(i)) {
+            btn.className = 'h-7 rounded-md text-[10px] font-black border bg-[#22c55e] text-[#0b0f14] border-[#f59e0b]';
+          } else {
+            btn.className = 'h-7 rounded-md text-[10px] font-bold border bg-[#0b0f14] text-slate-200 border-slate-800';
+          }
+          grid.appendChild(btn);
+        }
+      }
+      function renderPreviewCards() {
+        [0, 1].forEach((slot) => {
+          const el = $(`preview-slot-${slot}`), cardId = state.selectedCardIds[slot], matrix = cardId ? state.cardsData[cardId] : null;
+          let html = `<div class="text-center text-[11px] font-extrabold ${cardId ? 'text-[#22c55e]' : 'text-slate-500'}">${cardId ? `Card #${cardId}` : `Slot ${slot + 1}`}</div><div class="grid grid-cols-5 gap-0.5">`;
+          for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
+            const val = r === 2 && c === 2 ? 'FREE' : (matrix ? matrix[r][c] : '');
+            html += `<div class="h-5 rounded bg-[#0b0f14] border border-slate-800 text-[9px] font-bold flex items-center justify-center ${val === 'FREE' ? 'text-[#22c55e]' : 'text-slate-200'}">${val}</div>`;
+          }
+          el.innerHTML = html + '</div>';
+        });
+      }
+      function renderMasterBoard() {
+        const board = $('master-board'); board.innerHTML = '';
+        for (let row = 0; row < 15; row++) for (let col = 0; col < 5; col++) {
+          const num = col * 15 + row + 1, cell = document.createElement('div');
+          cell.id = `mb-${num}`; cell.textContent = String(num);
+          cell.className = 'h-[19px] rounded flex items-center justify-center ' + (state.calledSet.has(num) ? 'bg-[#ef4444] text-white font-black' : 'bg-[#0b0f14] text-slate-400 border border-slate-800/70');
+          board.appendChild(cell);
+        }
+      }
+      function renderPatternHint() {
+        const pat = getCurrentPattern();
+        $('game-pattern-name').textContent = pat.name;
+        $('game-pattern-desc').textContent = pat.desc;
+        const grid = $('mini-pattern-grid'); grid.innerHTML = '';
+        for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
+          const d = document.createElement('div');
+          d.className = 'rounded-[2px] ' + (pat.preview.includes(`${r}-${c}`) ? 'pattern-dot-on' : 'bg-slate-800');
+          grid.appendChild(d);
+        }
+      }
+      function renderRecentCalls() {
+        const badge = $('current-call-badge'), strip = $('recent-calls-strip');
+        $('calls-count').textContent = state.calledNumbers.length;
+        if (!state.calledNumbers.length) { badge.textContent = '--'; strip.innerHTML = ''; return; }
+        const last = state.calledNumbers[state.calledNumbers.length - 1], col = getColumnForNumber(last);
+        badge.textContent = `${col.letter} ${last}`;
+        badge.className = `w-14 h-12 rounded-xl ${col.badge} border-2 font-black text-lg flex items-center justify-center shrink-0 pop-in`;
+        strip.innerHTML = state.calledNumbers.slice(-5, -1).reverse().map((n) => `<span class="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-bold">${n}</span>`).join('');
+      }
+      function renderActiveCards() {
+        const container = $('active-cards-container'); container.innerHTML = '';
+        container.className = state.selectedCardIds.length === 2 ? 'grid grid-cols-2 gap-2 mt-0.5' : 'grid grid-cols-1 gap-2 mt-0.5';
+        state.selectedCardIds.forEach((cardId) => {
+          const matrix = state.cardsData[cardId], daubed = state.daubedMap[cardId] || new Set(['2-2']);
+          const flash = state.flashMap[cardId] || new Set(), win = state.winCellsMap[cardId] || new Set();
+          const wrap = document.createElement('div');
+          wrap.className = 'bg-[#141a23] border border-slate-700/80 rounded-xl p-1.5 flex flex-col gap-1';
+          wrap.innerHTML = `<div class="text-[11px] font-extrabold text-[#f59e0b] px-0.5">Card #${cardId}</div>`;
+          const grid = document.createElement('div'); grid.className = 'grid grid-cols-5 gap-1';
+          for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
+            const val = matrix[r][c], key = `${r}-${c}`, isFree = val === 'FREE';
+            const btn = document.createElement('button');
+            btn.type = 'button'; btn.dataset.cardId = String(cardId); btn.dataset.r = String(r); btn.dataset.c = String(c);
+            btn.textContent = isFree ? 'FREE' : String(val);
+            let cls = 'h-9 rounded-lg border font-bold text-xs flex items-center justify-center ';
+            if (win.has(key)) cls += 'win-cell ';
+            else if (isFree || daubed.has(key)) cls += 'daub-active ' + (flash.has(key) ? 'sync-flash ' : '');
+            else cls += 'bg-[#0b0f14] border-slate-800 text-slate-200 ';
+            btn.className = cls;
+            grid.appendChild(btn);
+          }
+          wrap.appendChild(grid); container.appendChild(wrap);
+        });
+      }
+      function toggleCardSelection(cardId) {
+        if (state.takenCards.has(cardId)) return;
+        const idx = state.selectedCardIds.indexOf(cardId);
+        if (idx !== -1) state.selectedCardIds.splice(idx, 1);
+        else {
+          if (state.selectedCardIds.length >= 2) return showToast('Max 2 cards');
+          state.selectedCardIds.push(cardId);
+          state.cardsData[cardId] = generateDeterministicCard(cardId);
+          state.daubedMap[cardId] = new Set(['2-2']);
+        }
+        renderLobbyGrid(); renderPreviewCards(); updateStats();
+      }
+      function handleTileTap(cardId, r, c) {
+        const matrix = state.cardsData[cardId]; if (!matrix) return;
+        const val = matrix[r][c]; if (val === 'FREE') return;
+        if (!state.calledSet.has(val)) return showToast('Not called yet');
+        const key = `${r}-${c}`, daubed = state.daubedMap[cardId], add = !daubed.has(key);
+        if (add) daubed.add(key); else daubed.delete(key);
+        state.selectedCardIds.forEach((otherId) => {
+          if (otherId === cardId) return;
+          const oMat = state.cardsData[otherId], oDaub = state.daubedMap[otherId];
+          state.flashMap[otherId] = state.flashMap[otherId] || new Set();
+          for (let or = 0; or < 5; or++) for (let oc = 0; oc < 5; oc++) if (oMat[or][oc] === val) {
+            const oKey = `${or}-${oc}`;
+            if (add) { oDaub.add(oKey); state.flashMap[otherId].add(oKey); setTimeout(() => state.flashMap[otherId]?.delete(oKey), 600); }
+            else oDaub.delete(oKey);
+          }
+        });
+        renderActiveCards();
+      }
+      function drawNextNumber() {
+        if (state.calledNumbers.length >= 75) return;
+        let next; do { next = Math.floor(Math.random() * 75) + 1; } while (state.calledSet.has(next));
+        state.calledNumbers.push(next); state.calledSet.add(next);
+        const cell = $(`mb-${next}`); if (cell) cell.className = 'h-[19px] rounded flex items-center justify-center bg-[#ef4444] text-white font-black';
+        if (state.autoDaub) state.selectedCardIds.forEach((id) => {
+          const m = state.cardsData[id], d = state.daubedMap[id];
+          for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) if (m[r][c] === next) d.add(`${r}-${c}`);
+        });
+        renderRecentCalls(); renderActiveCards();
+      }
+      function startAutoDraw() {
+        clearInterval(state.drawTimer);
+        if (!state.autoDraw) return;
+        state.drawTimer = setInterval(() => { if (state.view === 'game' && state.autoDraw) drawNextNumber(); }, 2500);
+      }
+      function enterLiveGame() {
+        if (!state.roundActive && state.selectedCardIds.length > 0) {
+          const cost = state.selectedCardIds.length * state.stake;
+          if (state.wallet < cost) { $('wallet-modal').classList.remove('hidden'); return showToast('Deposit first'); }
+          state.wallet -= cost; state.roundActive = true;
+        }
+        state.view = 'game';
+        $('lobby-view').classList.add('hidden'); $('game-view').classList.remove('hidden'); $('game-view').classList.add('flex');
+        updateStats(); renderMasterBoard(); renderRecentCalls(); renderActiveCards(); renderPatternHint();
+        if (!state.calledNumbers.length) drawNextNumber();
+        startAutoDraw();
+      }
+      function leaveToLobby(reset) {
+        clearInterval(state.drawTimer); state.view = 'lobby';
+        $('game-view').classList.add('hidden'); $('game-view').classList.remove('flex'); $('lobby-view').classList.remove('hidden');
+        if (reset) {
+          state.calledNumbers = []; state.calledSet.clear(); state.winCellsMap = {}; state.roundActive = false;
+          state.patternIndex = (state.patternIndex + 1) % PATTERNS.length;
+          state.selectedCardIds.forEach((id) => { state.daubedMap[id] = new Set(['2-2']); });
+          seedTakenCards(); renderLobbyGrid();
+        }
+        updateStats();
+      }
+      function getValidWinningCells(cardId) {
+        const m = state.cardsData[cardId], d = state.daubedMap[cardId];
+        const ok = (r, c) => m[r][c] === 'FREE' || (d.has(`${r}-${c}`) && state.calledSet.has(m[r][c]));
+        const p = getCurrentPattern().id;
+        if (p === 'row') for (let r = 0; r < 5; r++) if ([0,1,2,3,4].every((c) => ok(r, c))) return [0,1,2,3,4].map((c) => `${r}-${c}`);
+        if (p === 'col') for (let c = 0; c < 5; c++) if ([0,1,2,3,4].every((r) => ok(r, c))) return [0,1,2,3,4].map((r) => `${r}-${c}`);
+        if (p === 'diagonal') {
+          if ([0,1,2,3,4].every((i) => ok(i, i))) return [0,1,2,3,4].map((i) => `${i}-${i}`);
+          if ([0,1,2,3,4].every((i) => ok(i, 4 - i))) return [0,1,2,3,4].map((i) => `${i}-${4 - i}`);
+        }
+        if (p === 'corners') {
+          const cs = [[0,0],[0,4],[4,0],[4,4]];
+          if (cs.every(([r,c]) => ok(r, c))) return cs.map(([r,c]) => `${r}-${c}`);
+        }
+        return null;
+      }
+      function claimBingo() {
+        for (const id of state.selectedCardIds) {
+          const win = getValidWinningCells(id);
+          if (win) {
+            clearInterval(state.drawTimer); state.winCellsMap = { [id]: new Set(win) }; renderActiveCards();
+            const prize = getDerash(); state.wallet += prize; updateStats();
+            $('win-modal-text').textContent = `Card #${id} won +${formatETB(prize)} ETB!`;
+            $('win-modal').classList.remove('hidden'); return;
+          }
+        }
+        showToast(`Complete ${getCurrentPattern().name} first`);
+      }
+
+      $('stake-select').addEventListener('change', (e) => { state.stake = Number(e.target.value) || 10; updateStats(); });
+      $('mute-btn').addEventListener('click', () => { state.muted = !state.muted; showToast(state.muted ? 'Muted' : 'Sound ON'); });
+      $('header-wallet-btn').addEventListener('click', () => $('wallet-modal').classList.remove('hidden'));
+      $('open-wallet-btn').addEventListener('click', () => $('wallet-modal').classList.remove('hidden'));
+      $('open-prize-btn').addEventListener('click', () => $('prize-modal').classList.remove('hidden'));
+      $('tab-lobby').addEventListener('click', () => leaveToLobby(false));
+      $('tab-game').addEventListener('click', enterLiveGame);
+      $('countdown-btn').addEventListener('click', enterLiveGame);
+      $('start-round-btn').addEventListener('click', enterLiveGame);
+      $('lobby-pattern-btn').addEventListener('click', () => { state.patternIndex = (state.patternIndex + 1) % PATTERNS.length; updateStats(); renderPatternHint(); });
+      $('range-tabs').addEventListener('click', (e) => { const b = e.target.closest('.range-btn'); if (b) { state.activeRange = Number(b.dataset.range); renderLobbyGrid(); } });
+      $('lobby-grid').addEventListener('click', (e) => { const b = e.target.closest('button[data-card-id]'); if (b && !b.disabled) toggleCardSelection(Number(b.dataset.cardId)); });
+      $('call-next-btn').addEventListener('click', drawNextNumber);
+      $('auto-draw-btn').addEventListener('click', () => { state.autoDraw = !state.autoDraw; $('auto-draw-btn').textContent = state.autoDraw ? 'Auto-draw: ON' : 'Auto-draw: OFF'; startAutoDraw(); });
+      $('auto-daub-checkbox').addEventListener('change', (e) => { state.autoDaub = Boolean(e.target.checked); });
+      $('cycle-pattern-btn').addEventListener('click', () => { state.patternIndex = (state.patternIndex + 1) % PATTERNS.length; updateStats(); renderPatternHint(); });
+      $('active-cards-container').addEventListener('click', (e) => { const t = e.target.closest('button[data-card-id]'); if (t) handleTileTap(Number(t.dataset.cardId), Number(t.dataset.r), Number(t.dataset.c)); });
+      $('leave-btn').addEventListener('click', () => leaveToLobby(false));
+      $('claim-bingo-btn').addEventListener('click', claimBingo);
+      $('play-next-btn').addEventListener('click', () => { $('win-modal').classList.add('hidden'); leaveToLobby(true); });
+      $('deposit-btn').addEventListener('click', () => { const a = Number($('wallet-amount').value); if (a > 0) { state.wallet += a; updateStats(); showToast('Deposited', true); } });
+      $('withdraw-btn').addEventListener('click', () => { const a = Number($('wallet-amount').value); if (a > 0 && a <= state.wallet) { state.wallet -= a; updateStats(); showToast('Withdrawn'); } });
+      document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => $(b.dataset.close)?.classList.add('hidden')));
+
+      seedTakenCards(); updateStats(); renderLobbyGrid(); renderPreviewCards(); renderMasterBoard(); renderPatternHint();
+      setInterval(() => {
+        if (state.view !== 'lobby') return;
+        state.countdown = state.countdown <= 1 ? 15 : state.countdown - 1;
+        $('countdown-text').textContent = `00:${String(state.countdown).padStart(2, '0')}`;
+      }, 1000);
+    });
+  </script>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    (function () {
+      const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+      if (tg) { try { tg.ready(); tg.expand(); } catch (_) {} }
+      if (typeof window.io !== 'function') return;
+      const socket = io({ auth: { initData: tg ? tg.initData || '' : '' } });
+      socket.on('auth:user', (u) => {
+        const el = document.getElementById('wallet-display');
+        if (el && typeof u.balance === 'number') el.innerHTML = `${u.balance.toFixed(2)} <span class="text-[10px] font-semibold text-emerald-500/80">ETB</span>`;
+      });
+      socket.on('bingo:winner', (w) => {
+        const m = document.getElementById('win-modal'), t = document.getElementById('win-modal-text');
+        if (m && t) { t.textContent = `${w.winnerName} won Card #${w.cardNumber} (${w.pattern}) — ${Number(w.payout).toFixed(2)} ETB`; m.classList.remove('hidden'); }
+      });
+      socket.on('bingo:invalid', (msg) => alert(msg));
+      socket.on('error:msg', (msg) => alert(msg));
+      window.TopazBingoSocket = {
+        toggleCard: (cardNumber) => socket.emit('lobby:toggleCard', { cardNumber }),
+        claimBingo: (cardNumber, markedNumbers) => socket.emit('game:claimBingo', { cardNumber, markedNumbers })
+      };
+    })();
+  </script>
+</body>
+</html>
