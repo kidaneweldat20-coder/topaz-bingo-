@@ -1,3 +1,4 @@
+
 require('dotenv').config();
 const crypto = require('crypto');
 const path = require('path');
@@ -11,17 +12,36 @@ const PORT = process.env.PORT || 3000;
 const BRAND_NAME = process.env.BRAND_NAME || 'Topaz Bingo';
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
 const WEBAPP_URL = process.env.WEBAPP_URL || 'https://example.com';
+const ADMIN_CHAT_ID = process.env.ADMIN_CHAT_ID || '';
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
+// Serve Mini App at root URL (fixes "Cannot GET /" on Render)
+app.get('/', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: { origin: '*' }
 });
 
+// ==================== IN-MEMORY STORES ====================
+const users = new Map();
+const transactions = new Map();
+
+function getOrCreateUser(id, name = 'Player') {
+  const key = String(id);
+  if (!users.has(key)) {
+    users.set(key, { id: key, name, balance: 1956.0 });
+  }
+  return users.get(key);
+}
+
+// ==================== TELEGRAM BOT ====================
 let bot = null;
 if (BOT_TOKEN) {
   bot = new TelegramBot(BOT_TOKEN, { polling: true });
@@ -59,8 +79,74 @@ if (BOT_TOKEN) {
       parse_mode: 'Markdown'
     });
   });
+
+  // Handle Admin inline button approvals for Deposits / Withdrawals
+  bot.on('callback_query', (query) => {
+    const data = query.data || '';
+    const adminId = String(query.from.id);
+    if (ADMIN_CHAT_ID && adminId !== String(ADMIN_CHAT_ID)) {
+      return bot.answerCallbackQuery(query.id, { text: 'Not authorized', show_alert: true });
+    }
+
+    const [action, txId] = data.split(':');
+    const tx = transactions.get(txId);
+    if (!tx || tx.status !== 'pending') {
+      return bot.answerCallbackQuery(query.id, { text: 'Already processed' });
+    }
+
+    const user = getOrCreateUser(tx.userId, tx.userName);
+
+    if (action === 'approve_dep') {
+      tx.status = 'approved';
+      user.balance = Number((user.balance + tx.amount).toFixed(2));
+      io.emit('wallet:updated', { userId: user.id, balance: user.balance });
+      bot.editMessageText(
+        `${query.message.text}\n\n✅ *APPROVED (+${tx.amount.toFixed(2)} ETB)*`,
+        { chat_id: query.message.chat.id, message_id: query.message.message_id, parse_mode: 'Markdown' }
+      ).catch(() => {});
+      if (/^\d+$/.test(user.id)) {
+        bot.sendMessage(
+          user.id,
+          `✅ Deposit *${tx.amount.toFixed(2)} ETB* ጸድቋል። አዲስ Wallet፡ *${user.balance.toFixed(2)} ETB*`,
+          { parse_mode: 'Markdown' }
+        ).catch(() => {});
+      }
+      return bot.answerCallbackQuery(query.id, { text: 'Deposit approved!' });
+    }
+
+    if (action === 'reject_dep') {
+      tx.status = 'rejected';
+      bot.editMessageText(
+        `${query.message.text}\n\n❌ *REJECTED*`,
+        { chat_id: query.message.chat.id, message_id: query.message.message_id, parse_mode: 'Markdown' }
+      ).catch(() => {});
+      if (/^\d+$/.test(user.id)) {
+        bot.sendMessage(
+          user.id,
+          `❌ የDeposit ጥያቄዎ (${tx.method}) አልጸደቀም። እባክዎ የSMS መልእክትዎን ያረጋግጡ።`
+        ).catch(() => {});
+      }
+      return bot.answerCallbackQuery(query.id, { text: 'Deposit rejected' });
+    }
+
+    if (action === 'approve_wd') {
+      tx.status = 'approved';
+      bot.editMessageText(
+        `${query.message.text}\n\n✅ *PAID (${tx.amount.toFixed(2)} ETB)*`,
+        { chat_id: query.message.chat.id, message_id: query.message.message_id, parse_mode: 'Markdown' }
+      ).catch(() => {});
+      if (/^\d+$/.test(user.id)) {
+        bot.sendMessage(
+          user.id,
+          `✅ Withdraw *${tx.amount.toFixed(2)} ETB* ተከፍሏል።`
+        ).catch(() => {});
+      }
+      return bot.answerCallbackQuery(query.id, { text: 'Marked as paid!' });
+    }
+  });
 }
 
+// ==================== TELEGRAM AUTH HELPER ====================
 function verifyTelegramInitData(initData, botToken) {
   if (!initData || !botToken) return null;
   const params = new URLSearchParams(initData);
@@ -89,16 +175,7 @@ function verifyTelegramInitData(initData, botToken) {
   return userJson ? JSON.parse(userJson) : null;
 }
 
-const users = new Map();
-
-function getOrCreateUser(id, name = 'Player') {
-  const key = String(id);
-  if (!users.has(key)) {
-    users.set(key, { id: key, name, balance: 1956.0 });
-  }
-  return users.get(key);
-}
-
+// ==================== GAME ENGINE ====================
 const PATTERNS = ['ROW', 'COLUMN', 'DIAGONAL', 'FOUR_CORNERS'];
 
 const gameState = {
@@ -263,6 +340,7 @@ function startLobbyTimer() {
   }, 1000);
 }
 
+// ==================== SOCKET.IO EVENTS ====================
 io.on('connection', (socket) => {
   const initData = socket.handshake.auth?.initData || '';
   const verifiedUser = verifyTelegramInitData(initData, BOT_TOKEN);
@@ -343,10 +421,116 @@ io.on('connection', (socket) => {
   });
 });
 
+// ==================== HTTP API ROUTES ====================
 app.get('/health', (_req, res) => {
   res.json({ ok: true, brand: BRAND_NAME, phase: gameState.phase, roundId: gameState.roundId });
 });
 
+// Real Deposit Request (sends SMS to Admin Telegram with Approve/Reject buttons)
+app.post('/api/deposit', (req, res) => {
+  const { initData, method, smsText, amount } = req.body || {};
+  if (!smsText || String(smsText).trim().length < 5) {
+    return res.status(400).json({ ok: false, error: 'Please paste your payment SMS or reference code.' });
+  }
+
+  const verifiedUser = verifyTelegramInitData(initData, BOT_TOKEN);
+  const userId = verifiedUser ? String(verifiedUser.id) : 'guest';
+  const userName = verifiedUser?.first_name || 'Player';
+  const parsedAmount = Number(amount) > 0 ? Number(amount) : 100;
+
+  const txId = `dep_${Date.now()}`;
+  const tx = {
+    id: txId,
+    type: 'deposit',
+    userId,
+    userName,
+    method: method || 'CBE',
+    amount: parsedAmount,
+    smsText: String(smsText).trim(),
+    status: 'pending',
+    createdAt: new Date().toISOString()
+  };
+  transactions.set(txId, tx);
+
+  if (bot && ADMIN_CHAT_ID) {
+    bot.sendMessage(
+      ADMIN_CHAT_ID,
+      `💵 *New Deposit Request*\n` +
+        `👤 Player: ${userName} (\`${userId}\`)\n` +
+        `🏦 Method: ${tx.method}\n` +
+        `💰 Amount: ${tx.amount.toFixed(2)} ETB\n` +
+        `📩 SMS:\n\`${tx.smsText}\``,
+      {
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [[
+            { text: `✅ Approve (+${tx.amount} ETB)`, callback_data: `approve_dep:${txId}` },
+            { text: '❌ Reject', callback_data: `reject_dep:${txId}` }
+          ]]
+        }
+      }
+    ).catch(() => {});
+  }
+
+  res.json({ ok: true, tx });
+});
+
+// Real Withdraw Request (deducts balance & notifies Admin Telegram)
+app.post('/api/withdraw', (req, res) => {
+  const { initData, amount, account } = req.body || {};
+  const amt = Number(amount);
+  if (!amt || amt < 10) {
+    return res.status(400).json({ ok: false, error: 'Minimum withdraw is 10 ETB.' });
+  }
+  if (!account || String(account).trim().length < 6) {
+    return res.status(400).json({ ok: false, error: 'Enter a valid CBE or Telebirr account.' });
+  }
+
+  const verifiedUser = verifyTelegramInitData(initData, BOT_TOKEN);
+  const userId = verifiedUser ? String(verifiedUser.id) : 'guest';
+  const userName = verifiedUser?.first_name || 'Player';
+  const user = getOrCreateUser(userId, userName);
+
+  if (user.balance < amt) {
+    return res.status(400).json({ ok: false, error: 'Insufficient balance.' });
+  }
+
+  user.balance = Number((user.balance - amt).toFixed(2));
+  const txId = `wd_${Date.now()}`;
+  const tx = {
+    id: txId,
+    type: 'withdraw',
+    userId,
+    userName,
+    amount: amt,
+    account: String(account).trim(),
+    status: 'pending',
+    createdAt: new Date().toISOString()
+  };
+  transactions.set(txId, tx);
+
+  if (bot && ADMIN_CHAT_ID) {
+    bot.sendMessage(
+      ADMIN_CHAT_ID,
+      `🏧 *New Withdraw Request*\n` +
+        `👤 Player: ${userName} (\`${userId}\`)\n` +
+        `💰 Amount: *${amt.toFixed(2)} ETB*\n` +
+        `🏦 Account: \`${tx.account}\``,
+      {
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [[
+            { text: '✅ Mark Paid', callback_data: `approve_wd:${txId}` }
+          ]]
+        }
+      }
+    ).catch(() => {});
+  }
+
+  res.json({ ok: true, balance: user.balance, tx });
+});
+
+// ==================== START SERVER ====================
 server.listen(PORT, () => {
   console.log(`${BRAND_NAME} server running on http://localhost:${PORT}`);
   startLobbyTimer();
